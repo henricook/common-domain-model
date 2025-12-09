@@ -1,0 +1,821 @@
+namespace cdm.ingest.createiq.message: <"CreateiQ top-level ingestion functions and entry points.">
+version "${project.version}"
+
+import cdm.base.math.*
+import cdm.base.staticdata.asset.common.*
+import cdm.base.staticdata.party.*
+import cdm.legaldocumentation.common.*
+import cdm.legaldocumentation.csa.*
+
+import cdm.ingest.createiq.common.*
+import cdm.ingest.createiq.schema.*
+
+// =============================================================================
+// MAIN ENTRY POINT
+// =============================================================================
+
+func Ingest_CreateiQToLegalAgreement:
+    <"Entry point function for ingesting CreateiQ JSON documents to CDM LegalAgreement.
+    This is the main ingest function that transforms CreateiQ JSON format into CDM LegalAgreement structure.">
+    [ingest JSON]
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        legalAgreement LegalAgreement (0..1)
+
+    set legalAgreement:
+        if createiqDocument exists
+        then LegalAgreement {
+            legalAgreementIdentification: MapLegalAgreementIdentification(createiqDocument -> document),
+            contractualParty: MapPartyList(createiqDocument),
+            agreementTerms: MapAgreementTerms(createiqDocument),
+            ...
+        }
+
+// =============================================================================
+// LEGAL AGREEMENT IDENTIFICATION
+// =============================================================================
+
+func MapLegalAgreementIdentification:
+    <"Maps CreateiQ document metadata to LegalAgreementIdentification.">
+    inputs:
+        documentMetadata CreateiQDocumentMetadata (0..1)
+    output:
+        identification LegalAgreementIdentification (0..1)
+
+    set identification:
+        if documentMetadata exists
+        then LegalAgreementIdentification {
+            governingLaw: MapGoverningLaw(documentMetadata -> governingLaw),
+            agreementName: MapAgreementName(documentMetadata),
+            publisher: MapPublisher(documentMetadata -> publisher),
+            vintage: documentMetadata -> year
+        }
+
+func MapAgreementName:
+    <"Maps CreateiQ document metadata to AgreementName.">
+    inputs:
+        documentMetadata CreateiQDocumentMetadata (0..1)
+    output:
+        agreementName AgreementName (0..1)
+
+    set agreementName:
+        if documentMetadata exists
+        then AgreementName {
+            agreementType: MapLegalAgreementType(documentMetadata -> documentType),
+            creditSupportAgreementType: MapCreditSupportAgreementType(documentMetadata -> documentType),
+            ...
+        }
+
+// =============================================================================
+// PARTY MAPPING
+// =============================================================================
+
+func MapPartyList:
+    <"Extracts both parties from CreateiQ document as a list.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        parties Party (0..*)
+
+    add parties:
+        MapParty(createiqDocument -> partyA)
+
+    add parties:
+        MapParty(createiqDocument -> partyB)
+
+// =============================================================================
+// ELECTION MAPPING FUNCTIONS
+// =============================================================================
+
+func MapOneWayProvisions:
+    <"Maps CreateiQ one way provisions election to CDM OneWayProvisions.">
+    inputs:
+        election CreateiQOneWayProvisionsElection (0..1)
+    output:
+        provisions OneWayProvisions (0..1)
+
+    set provisions:
+        if election exists
+        then OneWayProvisions {
+            isApplicable: MapApplicableBoolean(election -> is_applicable) default False,
+            postingParty: MapCounterpartyRole(election -> posting_party)
+        }
+
+func MapFinalReturns:
+    <"Maps to CDM FinalReturns (stub - always true for applicable).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        finalReturns FinalReturns (0..1)
+
+    set finalReturns:
+        if createiqDocument exists
+        then FinalReturns {
+            applicable: True,
+            ...
+        }
+
+func MapDisputeResolution:
+    <"Maps CreateiQ recalculation elections to CDM DisputeResolution (stub).">
+    inputs:
+        partyAAnswers CreateiQPartyAnswers (0..1)
+        partyBAnswers CreateiQPartyAnswers (0..1)
+    output:
+        resolution DisputeResolution (0..1)
+
+    set resolution:
+        DisputeResolution {
+            ...
+        }
+
+func MapBaseAndEligibleCurrency:
+    <"Maps CreateiQ base currency election to CDM BaseAndEligibleCurrency.">
+    inputs:
+        baseCurrencyElection CreateiQBaseCurrencyElection (0..1)
+    output:
+        currency BaseAndEligibleCurrency (0..1)
+
+    set currency:
+        if baseCurrencyElection exists
+        then BaseAndEligibleCurrency {
+            baseCurrency: MapISOCurrencyCode(baseCurrencyElection -> currency),
+            baseCurrencyTerminationCurrency: False,
+            eligibleCurrencyInclBaseCurrency: True,
+            ...
+        }
+
+func MapISOCurrencyCode:
+    <"Maps currency string to ISOCurrencyCodeEnum.">
+    inputs:
+        currencyString string (0..1)
+    output:
+        currencyEnum ISOCurrencyCodeEnum (0..1)
+
+    set currencyEnum:
+        currencyString switch
+            "EUR" then ISOCurrencyCodeEnum -> EUR,
+            "USD" then ISOCurrencyCodeEnum -> USD,
+            "GBP" then ISOCurrencyCodeEnum -> GBP,
+            "JPY" then ISOCurrencyCodeEnum -> JPY,
+            "CHF" then ISOCurrencyCodeEnum -> CHF,
+            "CAD" then ISOCurrencyCodeEnum -> CAD,
+            "AUD" then ISOCurrencyCodeEnum -> AUD,
+            "HKD" then ISOCurrencyCodeEnum -> HKD,
+            "SGD" then ISOCurrencyCodeEnum -> SGD,
+            default ISOCurrencyCodeEnum -> USD
+
+// =============================================================================
+// REGIME MAPPING
+// =============================================================================
+
+func MapRegime:
+    <"Maps to CDM Regime (stub with default EMIR regime).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        regime Regime (0..1)
+
+    set regime:
+        if createiqDocument exists
+        then Regime {
+            applicableRegime: [
+                MapApplicableRegime(createiqDocument)
+            ],
+            ...
+        }
+
+func MapApplicableRegime:
+    <"Maps to CDM ApplicableRegime (stub with EMIR).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        applicableRegime ApplicableRegime (0..1)
+
+    set applicableRegime:
+        if createiqDocument exists
+        then ApplicableRegime {
+            regime: RegulatoryRegimeEnum -> EMIR_MarginRules,
+            regimeTerms: [
+                MapRegimeTermsParty1(createiqDocument),
+                MapRegimeTermsParty2(createiqDocument)
+            ],
+            ...
+        }
+
+func MapRegimeTermsParty1:
+    <"Maps RegimeTerms for Party1.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        terms RegimeTerms (0..1)
+
+    set terms:
+        if createiqDocument exists
+        then RegimeTerms {
+            party: CounterpartyRoleEnum -> Party1,
+            ...
+        }
+
+func MapRegimeTermsParty2:
+    <"Maps RegimeTerms for Party2.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        terms RegimeTerms (0..1)
+
+    set terms:
+        if createiqDocument exists
+        then RegimeTerms {
+            party: CounterpartyRoleEnum -> Party2,
+            ...
+        }
+
+// =============================================================================
+// SENSITIVITY METHODOLOGIES MAPPING
+// =============================================================================
+
+func MapSensitivityMethodologies:
+    <"Maps to CDM SensitivityMethodologies (stub with Standard methodology).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        methodologies SensitivityMethodologies (0..1)
+
+    set methodologies:
+        if createiqDocument exists
+        then SensitivityMethodologies {
+            partyElection: [
+                MapSensitivityMethodologiesPartyElection(CounterpartyRoleEnum -> Party1),
+                MapSensitivityMethodologiesPartyElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapSensitivityMethodologiesPartyElection:
+    <"Maps SensitivityMethodologiesPartyElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election SensitivityMethodologiesPartyElection (0..1)
+
+    set election:
+        if party exists
+        then SensitivityMethodologiesPartyElection {
+            party: party,
+            sensitivityToEquity: MapSensitivityToEquity(),
+            sensitivityToCommodity: MapSensitivityMethodology()
+        }
+
+func MapSensitivityToEquity:
+    <"Maps to CDM SensitivityToEquity (stub with Standard methodology).">
+    output:
+        sensitivity SensitivityToEquity (0..1)
+
+    set sensitivity:
+        SensitivityToEquity {
+            sensitivityToIndices: MapSensitivityMethodology(),
+            sensitivityToFunds: MapSensitivityMethodology(),
+            sensitivityToETFs: MapSensitivityMethodology()
+        }
+
+func MapSensitivityMethodology:
+    <"Maps to CDM SensitivityMethodology (stub with Standard methodology).">
+    output:
+        methodology SensitivityMethodology (0..1)
+
+    set methodology:
+        SensitivityMethodology {
+            specifiedMethodology: SensitivitiesEnum -> Standard,
+            ...
+        }
+
+// =============================================================================
+// POSTING OBLIGATIONS MAPPING
+// =============================================================================
+
+func MapPostingObligations:
+    <"Maps to CDM PostingObligations (stub with both parties).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        obligations PostingObligations (0..1)
+
+    set obligations:
+        if createiqDocument exists
+        then PostingObligations {
+            securityProvider: "both",
+            partyElection: [
+                MapPostingObligationsElection(CounterpartyRoleEnum -> Party1),
+                MapPostingObligationsElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapPostingObligationsElection:
+    <"Maps PostingObligationsElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election PostingObligationsElection (0..1)
+
+    set election:
+        if party exists
+        then PostingObligationsElection {
+            party: party,
+            asPermitted: True,
+            ...
+        }
+
+// =============================================================================
+// RIGHTS EVENTS MAPPING
+// =============================================================================
+
+func MapRightsEvents:
+    <"Maps to CDM RightsEvents (stub).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        rightsEvents RightsEvents (0..1)
+
+    set rightsEvents:
+        if createiqDocument exists
+        then RightsEvents {
+            securityTakerRightsEvent: MapSecuredPartyRightsEvent(),
+            securityProviderRightsEvent: MapSecurityProviderRightsEvent(),
+            ...
+        }
+
+func MapSecuredPartyRightsEvent:
+    <"Maps to CDM SecuredPartyRightsEvent (stub).">
+    output:
+        rightsEvent SecuredPartyRightsEvent (0..1)
+
+    set rightsEvent:
+        SecuredPartyRightsEvent {
+            earlyTerminationDateOptionalLanguage: True,
+            ...
+        }
+
+func MapSecurityProviderRightsEvent:
+    <"Maps to CDM SecurityProviderRightsEvent (stub).">
+    output:
+        rightsEvent SecurityProviderRightsEvent (0..1)
+
+    set rightsEvent:
+        SecurityProviderRightsEvent {
+            includeCoolingOffLanguage: True,
+            ...
+        }
+
+// =============================================================================
+// AMENDMENT STUBS
+// =============================================================================
+
+func MapTerminationCurrencyAmendment:
+    <"Maps to CDM TerminationCurrencyAmendment (stub - not applicable).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        amendment TerminationCurrencyAmendment (0..1)
+
+    set amendment:
+        if createiqDocument exists
+        then TerminationCurrencyAmendment {
+            isApplicable: False,
+            ...
+        }
+
+func MapMinimumTransferAmountAmendment:
+    <"Maps to CDM MinimumTransferAmountAmendment (stub - not applicable).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        amendment MinimumTransferAmountAmendment (0..1)
+
+    set amendment:
+        if createiqDocument exists
+        then MinimumTransferAmountAmendment {
+            isApplicable: False,
+            ...
+        }
+
+// =============================================================================
+// CREDIT SUPPORT OBLIGATIONS STUBS
+// =============================================================================
+
+func MapCreditSupportObligationsInitialMargin:
+    <"Maps to CDM CreditSupportObligationsInitialMargin (stub).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        obligations CreditSupportObligationsInitialMargin (0..1)
+
+    set obligations:
+        if createiqDocument exists
+        then CreditSupportObligationsInitialMargin {
+            deliveryAmount: MapCSADeliveryAmount(),
+            returnAmount: MapCSAReturnAmount(),
+            minimumTransferAmount: MapMinimumTransferAmount(),
+            marginApproach: MapMarginApproach(),
+            rounding: MapCollateralRounding(),
+            threshold: MapThreshold(),
+            creditSupportAmount: MapCreditSupportAmount(),
+            ...
+        }
+
+func MapCreditSupportObligationsCTA:
+    <"Maps to CDM CreditSupportObligationsCollateralTransferAgreement (stub).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        obligations CreditSupportObligationsCollateralTransferAgreement (0..1)
+
+    set obligations:
+        if createiqDocument exists
+        then CreditSupportObligationsCollateralTransferAgreement {
+            deliveryAmount: MapCSADeliveryAmount(),
+            returnAmount: MapCSAReturnAmount(),
+            minimumTransferAmount: MapMinimumTransferAmount(),
+            marginApproach: MapMarginApproach(),
+            threshold: MapThreshold(),
+            creditSupportAmount: MapCreditSupportAmount(),
+            ...
+        }
+
+func MapCSADeliveryAmount:
+    <"Maps to CDM CSADeliveryAmount (stub - Standard).">
+    output:
+        amount CSADeliveryAmount (0..1)
+
+    set amount:
+        CSADeliveryAmount {
+            deliveryAmount: DeliveryReturnAmountEnum -> Standard,
+            ...
+        }
+
+func MapCSAReturnAmount:
+    <"Maps to CDM CSAReturnAmount (stub - Standard).">
+    output:
+        amount CSAReturnAmount (0..1)
+
+    set amount:
+        CSAReturnAmount {
+            returnAmount: DeliveryReturnAmountEnum -> Standard
+        }
+
+func MapMinimumTransferAmount:
+    <"Maps to CDM MinimumTransferAmount (stub).">
+    output:
+        amount MinimumTransferAmount (0..1)
+
+    set amount:
+        MinimumTransferAmount {
+            partyElection: [
+                MapMinimumTransferAmountElection(CounterpartyRoleEnum -> Party1),
+                MapMinimumTransferAmountElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapMinimumTransferAmountElection:
+    <"Maps MinimumTransferAmountElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election MinimumTransferAmountElection (0..1)
+
+    set election:
+        if party exists
+        then MinimumTransferAmountElection {
+            party: party,
+            ...
+        }
+
+func MapMarginApproach:
+    <"Maps to CDM MarginApproach (stub - Distinct).">
+    output:
+        approach MarginApproach (0..1)
+
+    set approach:
+        MarginApproach {
+            marginApproach: MarginApproachEnum -> Distinct
+        }
+
+func MapCollateralRounding:
+    <"Maps to CDM CollateralRounding (stub).">
+    output:
+        rounding CollateralRounding (0..1)
+
+    set rounding:
+        CollateralRounding {
+            deliveryAmount: 1,
+            deliveryDirection: RoundingModeEnum -> Up,
+            returnAmount: 1,
+            returnDirection: RoundingModeEnum -> Down,
+            currency: ISOCurrencyCodeEnum -> USD,
+            ...
+        }
+
+func MapThreshold:
+    <"Maps to CDM Threshold (stub).">
+    output:
+        threshold Threshold (0..1)
+
+    set threshold:
+        Threshold {
+            partyElection: [
+                MapThresholdElection(CounterpartyRoleEnum -> Party1),
+                MapThresholdElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapThresholdElection:
+    <"Maps ThresholdElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election ThresholdElection (0..1)
+
+    set election:
+        if party exists
+        then ThresholdElection {
+            party: party,
+            ...
+        }
+
+func MapCreditSupportAmount:
+    <"Maps to CDM CreditSupportAmount (stub - Standard).">
+    output:
+        amount CreditSupportAmount (0..1)
+
+    set amount:
+        CreditSupportAmount {
+            creditSupportAmount: CreditSupportAmountEnum -> Standard,
+            ...
+        }
+
+// =============================================================================
+// CALCULATION AND TIMING STUBS
+// =============================================================================
+
+func MapCalculationAndTimingInitialMargin:
+    <"Maps to CDM CalculationAndTimingInitialMargin (stub).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        timing CalculationAndTimingInitialMargin (0..1)
+
+    set timing:
+        if createiqDocument exists
+        then CalculationAndTimingInitialMargin {
+            notificationTime: MapNotificationTime(),
+            calculationAgentTerms: MapCalculationAgentTerms(),
+            calculationDateLocation: MapCalculationDateLocation(),
+            ...
+        }
+
+func MapCalculationAndTimingCTA:
+    <"Maps to CDM CalculationAndTimingCollateralTransferAgreement (stub).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        timing CalculationAndTimingCollateralTransferAgreement (0..1)
+
+    set timing:
+        if createiqDocument exists
+        then CalculationAndTimingCollateralTransferAgreement {
+            notificationTime: MapNotificationTime(),
+            ...
+        }
+
+func MapNotificationTime:
+    <"Maps to CDM NotificationTime (stub with party elections).">
+    output:
+        notification NotificationTime (0..1)
+
+    set notification:
+        NotificationTime {
+            partyElections: [
+                MapNotificationTimeElection(CounterpartyRoleEnum -> Party1),
+                MapNotificationTimeElection(CounterpartyRoleEnum -> Party2)
+            ],
+            ...
+        }
+
+func MapNotificationTimeElection:
+    <"Maps NotificationTimeElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election NotificationTimeElection (0..1)
+
+    set election:
+        if party exists
+        then NotificationTimeElection {
+            party: party,
+            ...
+        }
+
+func MapCalculationAgentTerms:
+    <"Maps to CDM CalculationAgentTerms (stub - Party Making Demand).">
+    output:
+        terms CalculationAgentTerms (0..1)
+
+    set terms:
+        CalculationAgentTerms {
+            party: CalculationValuationAgentPartyEnum -> PartyMakingDemand,
+            ...
+        }
+
+func MapCalculationDateLocation:
+    <"Maps to CDM ValuationCalculationDateLocation (stub with party elections).">
+    output:
+        location ValuationCalculationDateLocation (0..1)
+
+    set location:
+        ValuationCalculationDateLocation {
+            partyElection: [
+                MapCalculationDateLocationElection(CounterpartyRoleEnum -> Party1),
+                MapCalculationDateLocationElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapCalculationDateLocationElection:
+    <"Maps ValuationCalculationDateLocationElection for a given party.">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election ValuationCalculationDateLocationElection (0..1)
+
+    set election:
+        if party exists
+        then ValuationCalculationDateLocationElection {
+            party: party,
+            customLocation: "Local",
+            ...
+        }
+
+// =============================================================================
+// PROCESS AGENT STUBS
+// =============================================================================
+
+func MapProcessAgent:
+    <"Maps to CDM ProcessAgent (stub with party elections).">
+    output:
+        agent ProcessAgent (0..1)
+
+    set agent:
+        ProcessAgent {
+            partyElection: [
+                MapProcessAgentElection(CounterpartyRoleEnum -> Party1),
+                MapProcessAgentElection(CounterpartyRoleEnum -> Party2)
+            ]
+        }
+
+func MapProcessAgentElection:
+    <"Maps ProcessAgentElection for a given party (stub - not applicable).">
+    inputs:
+        party CounterpartyRoleEnum (0..1)
+    output:
+        election ProcessAgentElection (0..1)
+
+    set election:
+        if party exists
+        then ProcessAgentElection {
+            partyReference: party,
+            isApplicable: False,
+            ...
+        }
+
+// =============================================================================
+// CREDIT SUPPORT AGREEMENT ELECTIONS ASSEMBLY
+// =============================================================================
+
+func MapCreditSupportAgreementInitialMarginElections:
+    <"Maps to CDM CreditSupportAgreementInitialMarginElections.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        elections CreditSupportAgreementInitialMarginElections (0..1)
+
+    set elections:
+        if createiqDocument exists
+        then CreditSupportAgreementInitialMarginElections {
+            // From CreditSupportAgreementElectionsBase
+            baseAndEligibleCurrency: MapBaseAndEligibleCurrency(createiqDocument -> answers -> partyA -> base_currency),
+            disputeResolution: MapDisputeResolution(createiqDocument -> answers -> partyA, createiqDocument -> answers -> partyB),
+            // Specific to InitialMarginElections
+            regime: MapRegime(createiqDocument),
+            oneWayProvisions: MapOneWayProvisions(createiqDocument -> answers -> partyA -> one_way_provisions),
+            sensitivityMethodologies: MapSensitivityMethodologies(createiqDocument),
+            postingObligations: MapPostingObligations(createiqDocument),
+            rightsEvents: MapRightsEvents(createiqDocument),
+            terminationCurrencyAmendment: MapTerminationCurrencyAmendment(createiqDocument),
+            minimumTransferAmountAmendment: MapMinimumTransferAmountAmendment(createiqDocument),
+            processAgent: MapProcessAgent(),
+            trustSchemeAddendum: False,
+            creditSupportObligations: MapCreditSupportObligationsInitialMargin(createiqDocument),
+            calculationAndTiming: MapCalculationAndTimingInitialMargin(createiqDocument),
+            finalReturns: MapFinalReturns(createiqDocument),
+            ...
+        }
+
+func MapCollateralTransferAgreementElections:
+    <"Maps to CDM CollateralTransferAgreementElections.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        elections CollateralTransferAgreementElections (0..1)
+
+    set elections:
+        if createiqDocument exists
+        then CollateralTransferAgreementElections {
+            regime: MapRegime(createiqDocument),
+            oneWayProvisions: MapOneWayProvisions(createiqDocument -> answers -> partyA -> one_way_provisions),
+            sensitivityMethodologies: MapSensitivityMethodologies(createiqDocument),
+            postingObligations: MapPostingObligations(createiqDocument),
+            baseAndEligibleCurrency: MapBaseAndEligibleCurrency(createiqDocument -> answers -> partyA -> base_currency),
+            creditSupportObligations: MapCreditSupportObligationsCTA(createiqDocument),
+            calculationAndTiming: MapCalculationAndTimingCTA(createiqDocument),
+            disputeResolution: MapDisputeResolution(createiqDocument -> answers -> partyA, createiqDocument -> answers -> partyB),
+            terminationCurrencyAmendment: MapTerminationCurrencyAmendment(createiqDocument),
+            minimumTransferAmountAmendment: MapMinimumTransferAmountAmendment(createiqDocument),
+            ...
+        }
+
+// =============================================================================
+// AGREEMENT TERMS ASSEMBLY
+// =============================================================================
+
+func MapCreditSupportAgreementElections:
+    <"Maps to CDM CreditSupportAgreementElections choice type by returning the IM elections variant.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        elections CreditSupportAgreementElections (0..1)
+
+    set elections:
+        if createiqDocument exists
+        then CreditSupportAgreementElections {
+            CreditSupportAgreementInitialMarginElections:
+                MapCreditSupportAgreementInitialMarginElections(createiqDocument),
+            ...
+        }
+
+func MapAgreement:
+    <"Maps to CDM Agreement based on document type.
+    Agreement is a one-of choice type - exactly one field must be set.
+    Routes to either CreditSupportAgreementElections (CSA/CSD) or CollateralTransferAgreementElections (CTA).">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        agreement Agreement (0..1)
+
+    alias docType: createiqDocument -> document -> documentType
+
+    set agreement:
+        if docType = "Credit Support Annex" or docType = "Credit Support Deed"
+        then Agreement {
+            creditSupportAgreementElections: MapCreditSupportAgreementElections(createiqDocument),
+            ...
+        }
+        else if docType = "Collateral Transfer Agreement"
+        then Agreement {
+            collateralTransferAgreementElections: MapCollateralTransferAgreementElections(createiqDocument),
+            ...
+        }
+
+func MapCounterpartyList:
+    <"Maps the two parties to Counterparty structures with role assignments.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        counterparties Counterparty (0..*)
+
+    add counterparties:
+        if createiqDocument -> partyA exists
+        then Counterparty {
+            role: CounterpartyRoleEnum -> Party1,
+            partyReference: MapParty(createiqDocument -> partyA)
+        }
+
+    add counterparties:
+        if createiqDocument -> partyB exists
+        then Counterparty {
+            role: CounterpartyRoleEnum -> Party2,
+            partyReference: MapParty(createiqDocument -> partyB)
+        }
+
+func MapAgreementTerms:
+    <"Maps to CDM AgreementTerms containing the Agreement and counterparties.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        terms AgreementTerms (0..1)
+
+    set terms:
+        if createiqDocument exists
+        then AgreementTerms {
+            agreement: MapAgreement(createiqDocument),
+            counterparty: MapCounterpartyList(createiqDocument),
+            ...
+        }
+

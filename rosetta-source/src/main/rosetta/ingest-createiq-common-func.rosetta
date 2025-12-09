@@ -1,0 +1,373 @@
+namespace cdm.ingest.createiq.common: <"CreateiQ common mapping functions and utilities.">
+version "${project.version}"
+
+import cdm.base.datetime.*
+import cdm.base.math.*
+import cdm.base.staticdata.party.*
+import cdm.legaldocumentation.common.*
+import cdm.legaldocumentation.csa.*
+import cdm.observable.asset.*
+import cdm.product.collateral.*
+
+import cdm.ingest.createiq.schema.*
+
+// Party role mapping utilities
+
+func MapCounterpartyRole:
+    <"Maps CreateiQ party identifier to CounterpartyRoleEnum.">
+    inputs:
+        partyId string (0..1)
+    output:
+        role CounterpartyRoleEnum (0..1)
+
+    set role:
+        partyId switch
+            "partyA" then CounterpartyRoleEnum -> Party1,
+            "partyB" then CounterpartyRoleEnum -> Party2,
+            "party_A" then CounterpartyRoleEnum -> Party1,
+            "party_B" then CounterpartyRoleEnum -> Party2,
+            default empty
+
+func MapParty:
+    <"Maps CreateiQ party to CDM Party.">
+    inputs:
+        createiqParty CreateiQParty (0..1)
+    output:
+        party Party (0..1)
+
+    set party:
+        if createiqParty exists
+        then Party {
+            name: createiqParty -> entity -> name,
+            partyId: [
+                PartyIdentifier {
+                    identifier: createiqParty -> entity -> id,
+                    ...
+                }
+            ],
+            ...
+        }
+
+func MapCounterpartyList:
+    <"Creates counterparty list from CreateiQ document parties.">
+    inputs:
+        createiqDocument CreateiQDocument (0..1)
+    output:
+        counterparties Counterparty (0..2)
+
+    add counterparties:
+        if createiqDocument -> partyA exists
+        then Counterparty {
+            role: CounterpartyRoleEnum -> Party1,
+            partyReference: MapParty(createiqDocument -> partyA)
+        }
+
+    add counterparties:
+        if createiqDocument -> partyB exists
+        then Counterparty {
+            role: CounterpartyRoleEnum -> Party2,
+            partyReference: MapParty(createiqDocument -> partyB)
+        }
+
+// Boolean inference utilities
+
+func MapApplicableBoolean:
+    <"Maps applicable/not_applicable string values to boolean.">
+    inputs:
+        value string (0..1)
+    output:
+        result boolean (0..1)
+
+    set result:
+        value switch
+            "applicable" then True,
+            "not_applicable" then False,
+            "yes" then True,
+            "no" then False,
+            "true" then True,
+            "false" then False,
+            "include" then True,
+            "exclude" then False,
+            default empty
+
+func MapSpecifiedBoolean:
+    <"Maps specified/not_specified string values to boolean.">
+    inputs:
+        value string (0..1)
+    output:
+        result boolean (0..1)
+
+    set result:
+        value switch
+            "specified" then True,
+            "not_specified" then False,
+            "specify" then True,
+            "other" then True,
+            "other_specify" then True,
+            default empty
+
+// Currency utilities
+
+func MapCurrency:
+    <"Maps currency string to ISO currency with scheme metadata.">
+    inputs:
+        currencyValue string (0..1)
+    output:
+        currency string (0..1)
+            [metadata scheme]
+
+    set currency:
+        if currencyValue exists
+        then currencyValue with-meta {
+            scheme: "http://www.fpml.org/coding-scheme/external/iso4217"
+        }
+
+func MapCurrencyFromName:
+    <"Maps currency display name to ISO code.">
+    inputs:
+        currencyName string (0..1)
+    output:
+        currencyCode string (0..1)
+
+    set currencyCode:
+        currencyName switch
+            "Euro" then "EUR",
+            "US Dollar" then "USD",
+            "US Dollars" then "USD",
+            "British Pound" then "GBP",
+            "Pound Sterling" then "GBP",
+            "Japanese Yen" then "JPY",
+            "Swiss Franc" then "CHF",
+            "Canadian Dollar" then "CAD",
+            "Australian Dollar" then "AUD",
+            "Hong Kong Dollar" then "HKD",
+            "Singapore Dollar" then "SGD",
+            default currencyName
+
+// Money utilities
+
+func MapMoney:
+    <"Creates Money object from amount and currency.">
+    inputs:
+        amount number (0..1)
+        currencyCode string (0..1)
+    output:
+        money Money (0..1)
+
+    set money:
+        if amount exists and currencyCode exists
+        then Money {
+            value: amount,
+            unit: UnitType {
+                currency: MapCurrency(currencyCode),
+                ...
+            },
+            ...
+        }
+
+func MapZeroMoney:
+    <"Creates Money object with zero value.">
+    inputs:
+        currencyCode string (0..1)
+    output:
+        money Money (0..1)
+
+    set money:
+        Money {
+            value: 0,
+            unit: UnitType {
+                currency: MapCurrency(currencyCode),
+                ...
+            },
+            ...
+        }
+
+// Document type discrimination
+
+func IsCSA:
+    <"Determines if document is a Credit Support Annex.">
+    inputs:
+        documentType string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        documentType = "Credit Support Annex"
+
+func IsCSD:
+    <"Determines if document is a Credit Support Deed.">
+    inputs:
+        documentType string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        documentType = "Credit Support Deed"
+
+func IsCTA:
+    <"Determines if document is a Collateral Transfer Agreement.">
+    inputs:
+        documentType string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        documentType = "Collateral Transfer Agreement"
+
+func IsSA:
+    <"Determines if document is a Security Agreement.">
+    inputs:
+        documentType string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        documentType = "Security Agreement"
+
+func IsInitialMarginDocument:
+    <"Determines if document is for Initial Margin (CSA or CSD).">
+    inputs:
+        documentType string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        IsCSA(documentType) or IsCSD(documentType)
+
+// Governing law mapping
+
+func MapGoverningLaw:
+    <"Maps CreateiQ governing law string to GoverningLawEnum.">
+    inputs:
+        governingLaw string (0..1)
+    output:
+        law GoverningLawEnum (0..1)
+
+    set law:
+        governingLaw switch
+            "New York" then GoverningLawEnum -> USNY,
+            "English" then GoverningLawEnum -> GBEN,
+            "Japanese" then GoverningLawEnum -> JP,
+            "Belgian" then GoverningLawEnum -> BE,
+            "Luxembourg" then GoverningLawEnum -> LU,
+            "As agreed in the ISDA Master Agreement" then GoverningLawEnum -> RelatedMasterAgreement,
+            default empty
+
+// Agreement type mapping
+
+func MapCreditSupportAgreementType:
+    <"Maps CreateiQ document type to CreditSupportAgreementTypeEnum.">
+    inputs:
+        documentType string (0..1)
+    output:
+        agreementType CreditSupportAgreementTypeEnum (0..1)
+
+    set agreementType:
+        documentType switch
+            "Credit Support Annex" then CreditSupportAgreementTypeEnum -> CreditSupportAnnex,
+            "Credit Support Deed" then CreditSupportAgreementTypeEnum -> CreditSupportDeed,
+            "Collateral Transfer Agreement" then CreditSupportAgreementTypeEnum -> CollateralTransferAgreement,
+            default empty
+
+func MapLegalAgreementType:
+    <"Maps CreateiQ document type to LegalAgreementTypeEnum.">
+    inputs:
+        documentType string (0..1)
+    output:
+        agreementType LegalAgreementTypeEnum (0..1)
+
+    set agreementType:
+        documentType switch
+            "Credit Support Annex" then LegalAgreementTypeEnum -> CreditSupportAgreement,
+            "Credit Support Deed" then LegalAgreementTypeEnum -> CreditSupportAgreement,
+            "Collateral Transfer Agreement" then LegalAgreementTypeEnum -> CreditSupportAgreement,
+            "Security Agreement" then LegalAgreementTypeEnum -> SecurityAgreement,
+            "Master Agreement" then LegalAgreementTypeEnum -> MasterAgreement,
+            default empty
+
+// Publisher mapping
+
+func MapPublisher:
+    <"Maps CreateiQ publisher string to LegalAgreementPublisherEnum.">
+    inputs:
+        publisher string (0..1)
+    output:
+        publisherEnum LegalAgreementPublisherEnum (0..1)
+
+    set publisherEnum:
+        publisher switch
+            "ISDA" then LegalAgreementPublisherEnum -> ISDA,
+            "ISDA/Clearstream" then LegalAgreementPublisherEnum -> ISDAClearstream,
+            "ISDA/Euroclear" then LegalAgreementPublisherEnum -> ISDAEuroclear,
+            default empty
+
+// Date utilities
+
+func MapDateFromString:
+    <"Parses date string in YYYY-MM-DD format.">
+    inputs:
+        dateString string (0..1)
+    output:
+        date date (0..1)
+
+    set date:
+        if dateString exists
+        then dateString to-date
+
+// String utilities
+
+func RemoveHtml:
+    <"Removes HTML tags from string content. Implementation in Java.">
+    [codeImplementation]
+    inputs:
+        htmlContent string (0..1)
+    output:
+        plainText string (0..1)
+
+func ParsePercentage:
+    <"Parses percentage string (e.g., '5%') to decimal. Implementation in Java.">
+    [codeImplementation]
+    inputs:
+        percentageString string (0..1)
+    output:
+        decimalValue number (0..1)
+
+// Threshold election helpers
+
+func IsZeroThreshold:
+    <"Determines if threshold election is zero.">
+    inputs:
+        thresholdValue string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        thresholdValue = "zero"
+
+func IsAmountThreshold:
+    <"Determines if threshold election is a specified amount.">
+    inputs:
+        thresholdValue string (0..1)
+    output:
+        result boolean (1..1)
+
+    set result:
+        thresholdValue = "amount" or thresholdValue = "specify"
+
+// Calculation agent mapping
+
+func MapCalculationAgentParty:
+    <"Maps calculation agent party string to CalculationValuationAgentPartyEnum.">
+    inputs:
+        agentParty string (0..1)
+    output:
+        party CalculationValuationAgentPartyEnum (0..1)
+
+    set party:
+        agentParty switch
+            "partyA" then CalculationValuationAgentPartyEnum -> Party1,
+            "party_A" then CalculationValuationAgentPartyEnum -> Party1,
+            "partyB" then CalculationValuationAgentPartyEnum -> Party2,
+            "party_B" then CalculationValuationAgentPartyEnum -> Party2,
+            "demanding_party_and_secured_party" then CalculationValuationAgentPartyEnum -> PartyMakingDemand,
+            default empty
